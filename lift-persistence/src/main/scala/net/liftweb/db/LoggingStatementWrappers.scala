@@ -353,22 +353,44 @@ object DBLog {
   sealed private[DBLog] class LoggedPreparedStatementHandler (stmt : String, underlying : PreparedStatement) extends LoggedStatementHandler(underlying) {
     override def underlyingClassname = "java.sql.PreparedStatement"
 
-    private var paramMap = Map.empty[Int,Any]
+    private var paramMap = scala.collection.mutable.Map.empty[Int, Any]
 
-    // utility method to fill in params
+    // Fill in the params. A question mark inside a string literal, a quoted name or
+    // a comment is text. One with no recorded value is left as it is, so writing the
+    // log never fails.
     private def paramified : String = {
+      val inSql = 0; val inLiteral = 1; val inName = 2; val inLineComment = 3; val inBlockComment = 4
       val sb = new StringBuilder(500)
-      def substitute (in : String, index : Int): Unit = in.indexOf('?') match {
-        case -1 => 
-	  sb.append(in)
-
-        case j => 
-	  sb.append(in.substring(0,j))
-	  sb.append(paramMap(index))
-	  substitute(in.substring(j + 1), index + 1)
+      var state = inSql
+      var index = 1
+      var i = 0
+      while (i < stmt.length) {
+        val c = stmt.charAt(i)
+        val two = stmt.substring(i, math.min(i + 2, stmt.length))
+        if (state == inSql && c == '?') {
+          sb.append(paramMap.getOrElse(index, "?"))
+          index += 1
+        } else if (state == inSql && (two == "--" || two == "/*")) {
+          state = if (two == "--") inLineComment else inBlockComment
+          sb.append(two)
+          i += 1
+        } else if (state == inBlockComment && two == "*/") {
+          state = inSql
+          sb.append(two)
+          i += 1
+        } else {
+          sb.append(c)
+          state match {
+            case `inSql` if c == '\'' => state = inLiteral
+            case `inSql` if c == '"' => state = inName
+            case `inLiteral` if c == '\'' => state = inSql
+            case `inName` if c == '"' => state = inSql
+            case `inLineComment` if c == '\n' => state = inSql
+            case _ =>
+          }
+        }
+        i += 1
       }
-      
-      substitute(stmt, 1)
       sb.toString
     }
 
@@ -392,7 +414,7 @@ object DBLog {
         }
 
         case "clearParameters" => {
-          paramMap = Map.empty[Int,Any]
+          paramMap = scala.collection.mutable.Map.empty[Int, Any]
           logMeta("Clear parameters") {
               chain(method,  Array())
           }
@@ -484,7 +506,7 @@ object DBLog {
         }
 
         case "setDate" => {
-            paramMap += args(0).asInstanceOf[Int] -> (args(1) + ":" + args(2))
+            paramMap += args(0).asInstanceOf[Int] -> s"${args(1)}:${args(2)}"
             chain(method,  args)
         }
 
@@ -534,7 +556,7 @@ object DBLog {
         }
 
         case "setTime" => {
-            paramMap += args(0).asInstanceOf[Int] -> (args(1) + ":" + args(2))
+            paramMap += args(0).asInstanceOf[Int] -> s"${args(1)}:${args(2)}"
             chain(method,  args)
         }
 
@@ -544,7 +566,7 @@ object DBLog {
         }
 
         case "setTimestamp" => {
-            paramMap += args(0).asInstanceOf[Int] -> (args(1) + ":" + args(2))
+            paramMap += args(0).asInstanceOf[Int] -> s"${args(1)}:${args(2)}"
             chain(method,  args)
         }
 
@@ -609,4 +631,3 @@ object StatementConstantDescriptions {
         case x => "Invalid ResultSet type constant: " + x
     }
 }
-

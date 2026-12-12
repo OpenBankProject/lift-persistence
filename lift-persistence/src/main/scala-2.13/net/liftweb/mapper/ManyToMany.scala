@@ -20,7 +20,6 @@ package mapper
 import common._
 
 import scala.annotation.tailrec
-import scala.language.existentials
 
 /**
  * Add this trait to a Mapper to add support for many-to-many relationships
@@ -138,7 +137,9 @@ trait ManyToMany extends BaseKeyedMapper {
 
     def insertAll(n: Int, traversable: IterableOnce[T2]): Unit = {
       val ownedJoins = traversable.iterator.map(own)
-      val n2 = joins.indexWhere(isJoinForChild(children(n)))
+      val current = children
+      // The end of the list has no child to insert before, so add after the last join.
+      val n2 = if (n == current.length) joins.length else joins.indexWhere(isJoinForChild(current(n)))
       val before = joins.take(n2)
       val after = joins.drop(n2)
 
@@ -219,7 +220,7 @@ trait ManyToMany extends BaseKeyedMapper {
         otherFK(join)(f => f.get != f.defaultValue)
       }
       _joins foreach {
-        thisField.actualField(_).asInstanceOf[MappedForeignKey[K,O,X] forSome {type X <: KeyedMapper[K,X]}] set ManyToMany.this.primaryKeyField.get.asInstanceOf[K]
+        thisField.actualField(_).asInstanceOf[MappedForeignKey[K,O,_]] set ManyToMany.this.primaryKeyField.get.asInstanceOf[K]
       }
 
       removedJoins.forall {_.delete_!} & ( // continue saving even if deleting fails
